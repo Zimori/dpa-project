@@ -4,6 +4,8 @@ src/PIPELINE.md
 
 # do NOT ignore data dir itself (double security) 
 !data/.gitkeep
+# Part 2: the recorded raw event sample must be in the repo
+!data/sample/
 
 *.parquet
 .ipynb_checkpoints/
@@ -16,3 +18,13 @@ src/PIPELINE.md
 *.synctex.gz
 *.fdb_latexmk
 *.bak
+
+# Part 2: locally downloaded PySpark archive (too big for git)
+jupyter/wheels/*
+!jupyter/wheels/.gitkeep
+
+# Python bytecode
+__pycache__/
+
+# Part 2 test logs
+logs/
