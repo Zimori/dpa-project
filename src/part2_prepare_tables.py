@@ -1,24 +1,12 @@
-"""Part 2 - step 1: (re)generate the small Part 1 Parquet tables used by the stream.
-
-Only the MusicBrainz side of Part 1 is rebuilt here (artist + area), with the
-same explicit schemas and the same cleaning rules as src/part1.ipynb:
-  - artist_clean : artists with a known area          (id, gid, name, area)
-  - area_clean   : all areas                          (id, name, type)
-  - artist_country : artist MBID -> origin country    (artist_mbid, artist_name, country)
-                     = artist_clean JOIN area_clean WHERE area.type = 1 (country)
-
-The 39M-row listens table of Part 1 is NOT needed and is not recomputed,
-so this script runs with the light Spark config (2 cores, 2 GB driver).
-
-Run (inside the jupyter container, from the repo root):
-    docker compose exec jupyter python work/src/part2_prepare_tables.py
+"""Build the Part 1 tables used by the stream, with the Part 1 schemas and cleaning:
+artist_clean, area_clean and artist_country (artist MBID -> origin country).
 """
 from pathlib import Path
 
 from pyspark.sql.functions import col
 from pyspark.sql.types import IntegerType, StringType, StructField, StructType
 
-from spark_light import get_spark
+from spark_session import get_spark
 
 ROOT = Path(__file__).resolve().parents[1]
 MBDUMP = ROOT / "data" / "raw" / "mb" / "mbdump"

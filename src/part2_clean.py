@@ -1,48 +1,5 @@
-"""Part 2 - step 2: clean the stream of listens, continuously, with counts.
-
-Input : the parsed Kafka stream (part2_stream.parse_listens, explicit schema).
-Output (under data/stream/<run>/):
-  listens_clean/        Parquet, one row per valid and de-duplicated listen
-  quarantine/           Parquet, rejected messages + raw text + reason
-  quality_metrics.jsonl one line per micro-batch: rows per status, rows modified
-  dedup_metrics.jsonl   one line per micro-batch: duplicates / too-late rows dropped,
-                        size of the de-duplication state
-Checkpoints under data/checkpoints/<run>/ (one per query).
-
-Cleaning rules (in this order; a message gets the FIRST reason that applies)
-  1 malformed           not valid JSON                          -> quarantine
-  2 missing_event_time  listened_at missing or bad format       -> quarantine
-                        (cannot be placed in an event-time window)
-  3 missing_user        no user_id / user_name                  -> quarantine
-                        (needed to detect duplicates and count listeners)
-  4 missing_artist      no artist name AND no artist MBID       -> quarantine
-  5 too_old             listened_at before 2002-01-01           -> quarantine
-                        (impossible: no scrobbling service existed before)
-  6 future_event        listened_at more than 1 h AFTER the time ListenBrainz
-                        received it (created; arrival time if missing)  -> quarantine
-                        (small negative gaps exist = client clocks a bit off,
-                        so 1 h of tolerance; beyond that the date is wrong)
-  ok                    everything else -> continues
-
-Modifications on valid rows (counted, not dropped)
-  - artist MBIDs: trimmed, lower-cased, duplicates removed, values that are not a
-    UUID removed (they could never match the Part 1 artist table)
-  - listens WITHOUT any valid artist MBID are KEPT (has_mbid = false): they are
-    real listens and count in the volume; they only end up in the 'unknown
-    country' bucket after the join with Part 1 (about 19 % in the sample).
-  - artist_name trimmed
-
-Duplicates
-  Same (user, recording_msid, event_time) = same listen sent twice.
-  dropDuplicatesWithinWatermark + withWatermark(event_time, --watermark):
-  a key is only remembered while it is within the watermark, so the state
-  does NOT grow forever. Rows older than the watermark are dropped by Spark
-  (counted as too_late_dropped_by_watermark).
-
-Run (inside the jupyter container):
-  python work/src/part2_clean.py                                    # whole topic, then stop
-  python work/src/part2_clean.py --topic listens-cleantest --run listens-cleantest
-  python work/src/part2_clean.py --run-seconds 300                  # live, 5 minutes
+"""Clean the stream: invalid messages go to a quarantine, artist MBIDs are
+normalised, duplicates are removed within the watermark. Prints the counts per rule.
 """
 import argparse
 import json
@@ -55,7 +12,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from part2_stream import parse_listens
-from spark_light import get_spark, read_kafka
+from spark_session import get_spark, read_kafka
 
 ROOT = Path(__file__).resolve().parents[1]
 UUID_RE = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"

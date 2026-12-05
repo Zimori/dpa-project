@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Part 2 - runs every step and experiment in order, then prints a summary.
-#
-# Usage (from the repository root, Docker running):
-#   ./run_part2.sh                 # everything
-#   ./run_part2.sh --skip-prepare  # Part 1 tables already built
-#
-# Full logs of every step are written to logs/part2/<step>.log
-# (same steps as run_part2.ps1 for Windows)
+# Part 2 - runs every step and experiment in order, then prints a summary (logs in logs/part2/).
+# Usage: ./run_part2.sh [--skip-prepare]
 set -u
 SKIP_PREPARE=0
 [ "${1:-}" = "--skip-prepare" ] && SKIP_PREPARE=1

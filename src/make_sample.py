@@ -1,23 +1,8 @@
-"""Part 2 - step 2: extract a raw, replayable sample of ListenBrainz listens.
+"""Extract the recorded sample replayed by the producer.
 
-The sample is what the producer replays into Kafka (replay mode), so the
-experiment can be redone without depending on the live API.
-
-How events are selected
-  - arrival window : rows whose `created` (time ListenBrainz received the
-                     listen) falls in [start, start + duration)
-  - event time     : `listened_at` (when the track was actually played)
-  - history imports (listened_at more than --max-age-hours before `start`)
-    are dropped: they are bulk uploads of years-old listens, not a stream.
-    Moderately late listens are KEPT on purpose (natural late data for the
-    watermark experiment).
-
-Rows are written raw (no cleaning, nulls kept), sorted by arrival time,
-as gzipped JSON lines with ISO-8601 UTC timestamps.
-
-Run (host or container, needs pandas + pyarrow only, no Spark):
-    python src/make_sample.py
-    python src/make_sample.py --start "2026-10-05 18:00" --minutes 240
+Keeps the listens received by ListenBrainz in a time range (default 2026-10-05
+18:00, 4 h), drops bulk imports of old histories and writes them, sorted by
+arrival time, to data/sample/listens_sample.jsonl.gz.
 """
 import argparse
 import glob

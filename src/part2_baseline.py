@@ -1,27 +1,5 @@
-"""Part 2 - historical reference: share of listens per artist origin country.
-
-This is the Part 1 analysis ("top countries whose artists are listened to")
-recomputed in the exact form needed to compare with the stream:
-
-  Part 1 inputs : ListenBrainz Spark dumps (data/raw/mb/listenbrainz-spark-dump-*)
-                  + Part 1 Parquet table artist_country (artist MBID -> country)
-  Part 1 rules  : explicit schema, listens without artist MBID dropped,
-                  only artists whose area is a country (area.type = 1)
-  Same rules as the stream, so both sides are comparable:
-    - only "live" listens: played less than 24 h before ListenBrainz received
-      them (bulk imports of old histories removed, as in the replay sample)
-    - the 4 h used as the replay sample are EXCLUDED (no overlap)
-    - a listen credited to n artists counts 1/n for each artist's country
-    - listens whose artists are not in the Part 1 table -> 'Unknown'
-
-Outputs (Parquet, small)
-  data/processed/country_baseline  country, listens_hist, share_hist, rank_hist
-  data/processed/artist_baseline   candidate artists followed in the stream:
-                                   artist_mbid, artist_name, country, listens_hist,
-                                   listeners_hist (>= 100), share_hist
-
-Run (inside the jupyter container):
-    python work/src/part2_baseline.py
+"""Historical reference computed on the Part 1 data, without the replayed period:
+country_baseline (share of listens per country) and artist_baseline (followed artists).
 """
 import glob
 from pathlib import Path
@@ -31,7 +9,7 @@ from pyspark.sql.window import Window
 from pyspark.sql.types import (ArrayType, LongType, StringType, StructField,
                                StructType, TimestampType)
 
-from spark_light import get_spark
+from spark_session import get_spark
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw" / "mb"

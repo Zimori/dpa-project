@@ -1,15 +1,7 @@
-"""Light Spark configuration for machines with ~8 GB of RAM.
+"""Shared Spark session and Kafka source for the Part 2 scripts.
 
-Usage in a notebook (from src/):
-
-    from spark_light import get_spark, read_kafka
-    spark = get_spark("DPA-Part2")
-    raw = read_kafka(spark, topic="listens")
-
-Every value can be overridden with an environment variable
-(SPARK_MASTER, SPARK_DRIVER_MEMORY, SPARK_SHUFFLE_PARTITIONS,
-KAFKA_BOOTSTRAP, KAFKA_MAX_OFFSETS) to run with more resources
-on a bigger machine or a Codespace without editing the code.
+Settings can be changed with environment variables: SPARK_MASTER,
+SPARK_DRIVER_MEMORY, SPARK_SHUFFLE_PARTITIONS, KAFKA_BOOTSTRAP, KAFKA_MAX_OFFSETS.
 """
 import os
 

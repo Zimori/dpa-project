@@ -1,36 +1,5 @@
-"""Part 2 - answer to the sub-question, from the stream output vs Part 1.
-
-Sub-question (Part 2, from the project proposal):
-  "Can we detect shifts in artist popularity or cross-country reach in real
-   time as listening events arrive?"
-
-  A. cross-country reach: in each 10-minute event-time window, how are the
-     listens distributed over the origin countries of the artists, compared
-     with the historical distribution of Part 1?  (ListenBrainz has no
-     listener country, so "country" = origin country of the artist, as in Part 1.)
-  B. artist popularity: which followed artists (>= 100 listeners in the Part 1
-     data) are listened to much more (or less) than usual, overall and in a
-     given window?  shift = share of the artist in the stream / historical share.
-
-Inputs
-  data/stream/<run>/windows             final windows written by part2_pipeline.py
-                                        (window, country, followed artist or NULL)
-  data/processed/country_baseline       historical shares per country  (part2_baseline.py)
-  data/processed/artist_baseline        historical shares per followed artist
-Only complete windows are used: from --from (default 18:00, start of the
-recorded sample: listens played earlier are only partly in the sample).
-Shares are computed over listens with a KNOWN origin country on both sides
-(the stream keeps listens without artist MBID as 'Unknown', Part 1 removed them).
-
-Outputs (printed + CSV in data/stream/<run>/analysis/)
-  countries.csv      country share in the stream vs history, lift
-  windows.csv        per window: listens, top-3 countries, distance to history
-  artists.csv        followed artists: stream share vs history, lift
-  artist_spikes.csv  (window, artist) pairs far above their usual share
-
-Run (inside the jupyter container):
-    python work/src/part2_analysis.py
-    python work/src/part2_analysis.py --run restart
+"""Answer to the Part 2 sub-question: compare the stream windows with the
+Part 1 baselines (countries and followed artists) and write the results as CSV.
 """
 import argparse
 from pathlib import Path

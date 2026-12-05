@@ -1,41 +1,12 @@
-"""Part 2 - Kafka producer for ListenBrainz listens (replay or live).
+"""Kafka producer for ListenBrainz listens.
 
-Every message is one listen as a JSON object with the SAME fields as the
-ListenBrainz Spark dump used in Part 1:
+  replay : sends the recorded sample in arrival order at a configurable speed
+           (--speed 60 = one hour of data per minute)
+  live   : polls the public ListenBrainz API (at most 1 call per second) and
+           can record the events for a later replay (--record)
 
-  listened_at          ISO-8601 UTC  -> EVENT TIME (when the track was played)
-  created              ISO-8601 UTC  -> when ListenBrainz received the listen
-  user_id, user_name   who listened (user_id in the dump, user_name in the API)
-  recording_msid, artist_name, artist_credit_id, release_name, release_mbid,
-  recording_name, recording_mbid
-  artist_credit_mbids  list of artist MBIDs -> joined with Part 1 artist_country
-
-The Kafka message key is the user, the Kafka timestamp is the send time
-(= arrival time, used to measure the event-time -> arrival delay).
-
-Modes
-  replay : reads data/sample/listens_sample.jsonl.gz (raw recorded listens),
-           sends them in ARRIVAL order (`created`), keeping the original gaps
-           divided by --speed (60 = one hour of data in one minute, 0 = no wait).
-  live   : polls the public ListenBrainz API for the users given in --users
-           (GET /1/user/<name>/listens?min_ts=...), at most 1 call per second as
-           required by the API, and can record what it sends (--record) so a live
-           session can later be replayed.
-
-Fault injection (replay, for the cleaning / watermark experiments)
-  --late-fraction p --late-minutes M : hold a fraction p of the events and send
-                                       them M minutes of DATA time later
-                                       (their event time is unchanged; only events
-                                       that can be released before the end of the
-                                       replay are held, so the delay is exact)
-  --dup-fraction p                   : send a fraction p of the events twice
-  --malformed-fraction p             : send a fraction p of broken messages
-
-Examples (inside the jupyter container):
-  python work/src/producer.py --mode replay --speed 60
-  python work/src/producer.py --mode replay --speed 0 --limit 200 --topic listens-test
-  python work/src/producer.py --mode replay --speed 60 --late-fraction 0.05 --late-minutes 60
-  python work/src/producer.py --mode live --users user1,user2 --record data/sample/live.jsonl.gz
+--late-fraction, --dup-fraction and --malformed-fraction inject faults for the
+cleaning and watermark experiments.
 """
 import argparse
 import gzip
@@ -231,11 +202,19 @@ def live(a, sender: Sender):
     if not users:
         raise SystemExit("--mode live needs --users name1,name2,...")
     since = {u: int(time.time()) - a.lookback_minutes * 60 for u in users}
-    rec = gzip.open(a.record, "at", encoding="utf-8") if a.record else None
+    rec = None
+    if a.record:
+        # relative paths are taken from the repository root, like the replay sample
+        rec_path = Path(a.record) if Path(a.record).is_absolute() else ROOT / a.record
+        rec_path.parent.mkdir(parents=True, exist_ok=True)
+        rec = gzip.open(rec_path, "at", encoding="utf-8")
+        print(f"recording to {rec_path}")
     stats = {"api_calls": 0, "api_errors": 0, "listens": 0}
-    print(f"live mode: polling {len(users)} users every {a.poll_seconds}s (Ctrl+C to stop)")
+    print(f"live mode: polling {len(users)} users every {a.poll_seconds}s"
+          + (f" for {a.run_seconds:g}s" if a.run_seconds else " (Ctrl+C to stop)"))
+    end = time.monotonic() + a.run_seconds if a.run_seconds else float("inf")
     try:
-        while running:
+        while running and time.monotonic() < end:
             loop_start = time.monotonic()
             for u in users:
                 if not running:
@@ -270,7 +249,7 @@ def live(a, sender: Sender):
                 # API limit: about one call per second, respect the headers
                 time.sleep(max(1.0, reset_in if remaining <= 1 else 0))
             print(f"  {time.strftime('%H:%M:%S')} listens sent so far: {stats['listens']:,}", flush=True)
-            rest = a.poll_seconds - (time.monotonic() - loop_start)
+            rest = min(a.poll_seconds - (time.monotonic() - loop_start), end - time.monotonic())
             while running and rest > 0:
                 time.sleep(min(rest, 0.5))
                 rest -= 0.5
@@ -299,8 +278,12 @@ def main():
     p.add_argument("--users", default="", help="comma-separated ListenBrainz user names")
     p.add_argument("--poll-seconds", type=float, default=30.0)
     p.add_argument("--lookback-minutes", type=int, default=60)
+    p.add_argument("--run-seconds", type=float, default=0,
+                   help="live: stop after this many seconds (0 = until Ctrl+C)")
     p.add_argument("--record", default="", help="also save the live events to this .jsonl.gz")
     a = p.parse_args()
+    # relative paths are taken from the repository root (scripts run from /workspace)
+    a.sample = str(Path(a.sample) if Path(a.sample).is_absolute() else ROOT / a.sample)
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)

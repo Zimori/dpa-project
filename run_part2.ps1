@@ -1,11 +1,5 @@
-# Part 2 - runs every step and experiment in order, then prints a summary.
-#
-# Usage (from the repository root, Docker Desktop running):
-#   powershell -ExecutionPolicy Bypass -File run_part2.ps1
-#   powershell -ExecutionPolicy Bypass -File run_part2.ps1 -SkipPrepare   # Part 1 tables already built
-#
-# Full logs of every step are written to logs\part2\<step>.log
-# Takes about 1 h 15 on an 8 GB laptop (light Spark configuration).
+# Part 2 - runs every step and experiment in order, then prints a summary (logs in logs\part2\).
+# Usage: powershell -ExecutionPolicy Bypass -File run_part2.ps1 [-SkipPrepare]
 
 param([switch]$SkipPrepare)
 

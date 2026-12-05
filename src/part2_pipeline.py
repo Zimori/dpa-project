@@ -1,37 +1,5 @@
-"""Part 2 - final streaming pipeline: Kafka -> Spark -> join with Part 1 -> Parquet sink.
-
-  Kafka topic `listens`
-    -> parse with explicit schema                       (part2_stream)
-    -> validate + quarantine rules                      (part2_clean.validate)
-    -> withWatermark(event_time, 3 h)
-       + dropDuplicatesWithinWatermark                  (stateful operator 1)
-    -> explode the artist MBIDs, LEFT JOIN with the Part 1 Parquet table
-       data/processed/artist_country (static, cached)   -> origin country
-       (no MBID / MBID unknown in Part 1 -> 'Unknown'; a listen with n artists
-        counts 1/n for each, so the totals stay equal to the number of listens)
-    -> groupBy(10-min event-time window, country)       (stateful operator 2)
-    -> Parquet sink data/stream/<run>/windows (per window, country, followed artist)
-       output mode APPEND + checkpoint data/checkpoints/<run>/pipeline
-
-Output mode: append. The Parquet file sink only supports append; with the
-watermark, each (window, country) row is written once, when the window is
-final (watermark > window end). Results therefore appear 3 h (watermark) after
-the end of a window, but they never change afterwards and never need merging.
-
-Checkpoint / restart: the checkpoint stores the Kafka offsets of every
-micro-batch (offsets/, commits/) and the state of both stateful operators
-(state/: de-duplication keys and open windows). After a stop, the same
-command with --keep resumes from the last committed micro-batch: nothing is
-read twice, nothing is lost, and the file sink's own log (_spark_metadata)
-makes sure files of an interrupted batch are ignored -> exactly-once output.
-Test: --stop-after-batches N, then rerun with --keep, then
-      --compare-with <run of an uninterrupted execution>.
-
-Run (inside the jupyter container):
-  python work/src/part2_pipeline.py                                   # whole topic, then stop
-  python work/src/part2_pipeline.py --run restart --stop-after-batches 20
-  python work/src/part2_pipeline.py --run restart --keep --compare-with pipeline
-  python work/src/part2_pipeline.py --run-seconds 600                 # continuous, 10 min
+"""Final streaming pipeline: Kafka -> cleaning -> join with the Part 1 table
+artist_country -> 10-min windows -> Parquet sink (append) with checkpoint.
 """
 import argparse
 import shutil
@@ -44,7 +12,7 @@ from pyspark.sql import functions as F
 from part2_clean import clean_listens, validate
 from part2_stream import parse_listens
 from part2_window import StateMonitor
-from spark_light import get_spark, read_kafka
+from spark_session import get_spark, read_kafka
 
 ROOT = Path(__file__).resolve().parents[1]
 PROCESSED = ROOT / "data" / "processed"

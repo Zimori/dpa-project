@@ -1,38 +1,5 @@
-"""Part 2 - step 3: event-time windows, watermark and lateness measurements.
-
-Pipeline (one Spark application, two queries reading the same Kafka topic):
-
-  Kafka -> parse (explicit schema) -> validate (part2_clean)
-     |-> [delays]  stateless: measures, for every valid listen, the delay between
-     |             event time (listened_at) and arrival at ListenBrainz (created)
-     |             -> delays.jsonl (histogram per micro-batch)
-     '-> [windows] withWatermark(event_time, W)
-                   -> dropDuplicatesWithinWatermark      (stateful operator 1)
-                   -> groupBy(window(event_time, 10 min)) (stateful operator 2)
-                   -> Parquet, output mode APPEND: a window is written once,
-                      when the watermark has passed its end (final result)
-                   -> state_metrics.jsonl: per micro-batch and per stateful
-                      operator: rows kept in state, rows dropped as too late
-
-Why these choices (defaults, all configurable)
-  window    : tumbling 10 minutes -> "how many listens / listeners right now"
-              at a fine enough grain, with enough listens per window to be stable
-  watermark : 3 hours. Measured on the stream (4 h sample): 53 % of the listens
-              reach ListenBrainz less than 30 min after being played, 84 % less
-              than 2 h, 93 % less than 3 h, 99 % less than 6 h (many clients
-              submit offline listens in bulk). With 2 h, ~17 % of the listens were
-              dropped as too late; 3 h keeps ~93 % while a window becomes final
-              3 h after it ends. (compare runs with --watermark "30 minutes" / "2 hours")
-  append    : the file sink only supports append, and with a watermark it writes
-              each window exactly once, with its final count (no updates to merge).
-
-Late-data experiment: run the producer with --late-fraction / --late-minutes
-greater than the watermark and compare too_late_dropped with a reference run.
-
-Run (inside the jupyter container):
-  python work/src/part2_window.py                         # whole `listens` topic, then stop
-  python work/src/part2_window.py --watermark "30 minutes" --run window_wm30
-  python work/src/part2_window.py --run-seconds 600       # continuous, 10 minutes
+"""Event-time windows (tumbling, 10 min) with a watermark, and measure of the
+delay between event time and arrival time used to choose the watermark.
 """
 import argparse
 import json
@@ -46,7 +13,7 @@ from pyspark.sql import functions as F
 
 from part2_clean import clean_listens, validate
 from part2_stream import parse_listens
-from spark_light import get_spark, read_kafka
+from spark_session import get_spark, read_kafka
 
 ROOT = Path(__file__).resolve().parents[1]
 # delay buckets (minutes) used for the histogram

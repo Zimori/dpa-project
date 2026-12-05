@@ -1,28 +1,5 @@
-"""Part 2 - Spark Structured Streaming: read the `listens` Kafka topic.
-
-Step 1 (this file for now): Spark reads KAFKA (never the sample file or the
-API directly) and parses each message with an EXPLICIT schema.
-
-Kafka record                       -> columns kept
-  key        (bytes)               -> kafka_key   (string, the user)
-  value      (bytes, JSON)         -> raw_value   (string) + parsed fields
-  partition, offset                -> kafka_partition, kafka_offset
-  timestamp  (send time)           -> arrival_ts  (when the event reached Kafka)
-
-JSON fields (same names as the ListenBrainz dump of Part 1):
-  listened_at  -> event_time (timestamp, UTC)   <- EVENT TIME
-  created      -> created_ts (timestamp, UTC)   time ListenBrainz received it
-  everything else as in Part 1 (ids as long, MBIDs as string, list of artist MBIDs)
-
-Timestamps are read as strings and converted with an explicit format, so a
-badly formatted date gives NULL instead of silently guessing.
-A message that is not valid JSON is kept, flagged parse_status = 'malformed'
-(the raw text is in _corrupt_record); cleaning comes in the next step.
-
-Demo / check (inside the jupyter container):
-    python work/src/part2_stream.py                       # whole `listens` topic, then stop
-    python work/src/part2_stream.py --topic listens-test  # another topic
-    python work/src/part2_stream.py --run-seconds 120     # keep listening for new events
+"""Read the Kafka topic with Spark Structured Streaming and parse the messages
+with an explicit schema (event time = listened_at).
 """
 import argparse
 import shutil
@@ -34,7 +11,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import (ArrayType, LongType, StringType, StructField,
                                StructType)
 
-from spark_light import get_spark, read_kafka
+from spark_session import get_spark, read_kafka
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINTS = ROOT / "data" / "checkpoints"
