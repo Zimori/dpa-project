@@ -77,13 +77,13 @@ data/sample (replay) or ListenBrainz API (live)
 
 ### How to run
 
-All commands run from the repository root. Steps 2 and 3 need the data downloaded by `get_data.sh`.
+All commands run from the repository root. Step 2 is optional: the tables it builds are already in `data/processed/` (built from the 6-8 October dumps, which are no longer online), so no download is needed.
 
 ```bash
 # 1. Start Kafka and Spark (Jupyter container)
 docker compose up -d --build
 
-# 2. Part 1 tables used by the stream, and historical baseline
+# 2. (optional, needs get_data.sh) rebuild the Part 1 tables used by the stream and the historical baseline
 docker compose exec jupyter python work/src/part2_prepare_tables.py
 docker compose exec jupyter python work/src/part2_baseline.py
 
@@ -111,6 +111,6 @@ Set a User-Agent with a contact in the environment variable `LB_USER_AGENT`, as 
 **All steps and experiments at once** (cleaning, watermark, late events, stop/restart, analysis), with a summary at the end:
 
 ```bash
-./run_part2.sh                                           # Linux / macOS
-powershell -ExecutionPolicy Bypass -File run_part2.ps1   # Windows
+./run_part2.sh --skip-prepare                                         # Linux / macOS
+powershell -ExecutionPolicy Bypass -File run_part2.ps1 -SkipPrepare   # Windows
 ```
