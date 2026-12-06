@@ -1,7 +1,6 @@
 """Historical reference computed on the Part 1 data, without the replayed period:
 country_baseline (share of listens per country) and artist_baseline (followed artists).
 """
-import glob
 from pathlib import Path
 
 from pyspark.sql import functions as F
@@ -15,6 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw" / "mb"
 PROCESSED = ROOT / "data" / "processed"
 SAMPLE_START, SAMPLE_END = "2026-10-05 18:00:00", "2026-10-05 22:00:00"
+PART1_DUMPS = [                               # the 3 daily dumps read by src/part1.ipynb (6-8 Oct)
+    "listenbrainz-spark-dump-2702-20261006-000002-incremental",
+    "listenbrainz-spark-dump-2704-20261007-000002-incremental",
+    "listenbrainz-spark-dump-2706-20261008-000002-incremental",
+]
 MIN_LISTENERS = 100        # an artist is followed in the stream if >= 100 distinct listeners
 
 LB_SCHEMA = StructType([                      # same explicit schema as Part 1
@@ -37,9 +41,10 @@ def main():
     spark.sparkContext.setLogLevel("WARN")
     spark.conf.set("spark.sql.shuffle.partitions", "32")   # batch job: smaller tasks, less memory each
 
-    dumps = sorted(glob.glob(str(RAW / "listenbrainz-spark-dump-*")))
-    if not dumps:
-        raise SystemExit(f"No ListenBrainz dump in {RAW} - run ./get_data.sh first.")
+    missing = [d for d in PART1_DUMPS if not (RAW / d).is_dir()]
+    if missing:
+        raise SystemExit(f"Missing Part 1 dumps in {RAW}: {', '.join(missing)}")
+    dumps = [str(RAW / d) for d in PART1_DUMPS]
     listens = spark.read.schema(LB_SCHEMA).parquet(*[d + "/*.parquet" for d in dumps])
     n_raw = listens.count()
 
@@ -78,8 +83,8 @@ def main():
 
     # ---- per artist: historical popularity of the "candidate" artists
     # (artists with a known origin country and at least MIN_LISTENERS distinct
-    #  listeners in the Part 1 data, same idea as the bridge candidates of
-    #  src/part2.ipynb). share_hist is relative to the listens of KNOWN countries.
+    #  listeners in the Part 1 data, same idea as the bridge candidates of the
+    #  first notebook version, branch part2). share_hist is relative to the listens of KNOWN countries.
     known_total = joined.filter("country <> 'Unknown'").agg(F.sum("weight")).collect()[0][0]
     artists = (joined.filter("country <> 'Unknown'")
                .groupBy("artist_mbid", "country")
