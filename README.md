@@ -2,7 +2,10 @@
 
 **Question:** Do certain music artists act as bridges that connect different countries or genres, and does that structural role show up in how people listen to them?
 
-This repository contains our DISS-DPA project. Part 1 (Volume) uses Spark SQL on ListenBrainz listening data joined with MusicBrainz artist metadata.
+This repository contains our DISS-DPA project.
+
+- **Part 1 (Volume)** uses Spark SQL on ListenBrainz listening data joined with MusicBrainz artist metadata.
+- **Part 2 (Velocity)** replays timestamped ListenBrainz listens through Kafka and processes them with Spark Structured Streaming, joined with the Part 1 Parquet tables. Sub-question: *can we detect shifts in artist popularity or cross-country reach in real time as listening events arrive?* See [Part 2](#part-2--velocity-kafka--spark-structured-streaming).
 
 ## Data
 
@@ -19,7 +22,7 @@ Both datasets come from the MetaBrainz Foundation and are released under CC0.
 - Docker and Docker Compose, installed and running
 - At least 15-20 GB of free disk space (compressed dumps and extracted tables)
 
-## How to reproduce
+## How to reproduce (Part 1)
 
 1. **Clone the repository and install the tools** (Ubuntu/Debian):
 
@@ -39,12 +42,75 @@ sudo apt update && sudo apt install -y curl lbzip2 tar
 
 This downloads the MusicBrainz full export and the ListenBrainz dumps, and keeps only the tables we need. The MusicBrainz export is about 7.2 GB and can take over an hour.
 
-3. **Start the environment:**
+3. **Start the environment** (Kafka + JupyterLab with PySpark 3.5.3 and the Kafka connector):
 
 ```bash
-   docker compose up
+   docker compose up -d --build
 ```
 
 The Jupyter web interface is then available at http://localhost:8889.
 
 4. **Run the pipeline.** In Jupyter, open `src/part1.ipynb` and run all cells in order. The notebook does the ingestion, the data cleaning and the Spark SQL analysis. Parquet tables are in `work/data/processed/`.
+
+---
+
+## Part 2 – Velocity (Kafka + Spark Structured Streaming)
+
+**Sub-question:** can we detect shifts in artist popularity or cross-country reach in real time as listening events arrive? The stream is compared, per 10-minute window, with the historical distribution of Part 1 (by artist origin country and by artist).
+
+```
+data/sample (replay) or ListenBrainz API (live)
+   → src/producer.py → Kafka topic `listens`
+   → Spark Structured Streaming (src/part2_pipeline.py):
+       explicit schema → cleaning / quarantine → watermark 3 h + de-duplication
+       → join with Part 1 table artist_country → 10-min windows
+   → Parquet sink + checkpoint (data/stream/pipeline)
+   → src/part2_analysis.py: comparison with the Part 1 baselines
+```
+
+### Stream
+
+- **Source:** ListenBrainz listens (MetaBrainz Foundation, licence **CC0**).
+- **Recorded sample:** `data/sample/listens_sample.jsonl.gz`, 247,251 raw listens received on 2026-10-05 between 18:00 and 22:00 UTC (4 h, about 1,030 events per minute).
+- **Event time:** `listened_at` (when the track was played).
+- **Message:** one JSON listen per Kafka message, key = user, same fields as the ListenBrainz dump of Part 1.
+
+### How to run
+
+All commands run from the repository root. Steps 2 and 3 need the data downloaded by `get_data.sh`.
+
+```bash
+# 1. Start Kafka and Spark (Jupyter container)
+docker compose up -d --build
+
+# 2. Part 1 tables used by the stream, and historical baseline
+docker compose exec jupyter python work/src/part2_prepare_tables.py
+docker compose exec jupyter python work/src/part2_baseline.py
+
+# 3. Producer - replay mode (--speed 60 = one hour of data per minute)
+docker compose exec jupyter python work/src/producer.py --mode replay --speed 60
+
+# 4. Streaming query (processes the topic, writes data/stream/pipeline/windows)
+docker compose exec jupyter python work/src/part2_pipeline.py
+
+# 5. Analysis (prints the results, writes CSV in data/stream/pipeline/analysis/)
+docker compose exec jupyter python work/src/part2_analysis.py
+```
+
+**Producer - live mode** (public ListenBrainz users, at most one API call per second; `--record` saves the events so the session can be replayed with `--sample`):
+
+```bash
+docker compose exec jupyter python work/src/producer.py --mode live --users name1,name2 \
+  --run-seconds 300 --record data/sample/live.jsonl.gz
+```
+
+Set a User-Agent with a contact in the environment variable `LB_USER_AGENT`, as asked by ListenBrainz.
+
+**Continuous mode:** add `--run-seconds N` to `part2_pipeline.py` to keep the query running on new events (trigger every 10 s).
+
+**All steps and experiments at once** (cleaning, watermark, late events, stop/restart, analysis), with a summary at the end:
+
+```bash
+./run_part2.sh                                           # Linux / macOS
+powershell -ExecutionPolicy Bypass -File run_part2.ps1   # Windows
+```

@@ -1,243 +1,306 @@
+"""Kafka producer for ListenBrainz listens.
+
+  replay : sends the recorded sample in arrival order at a configurable speed
+           (--speed 60 = one hour of data per minute)
+  live   : polls the public ListenBrainz API (at most 1 call per second) and
+           can record the events for a later replay (--record)
+
+--late-fraction, --dup-fraction and --malformed-fraction inject faults for the
+cleaning and watermark experiments.
 """
-ListenBrainz Kafka producer — replay mode.
-
-Reads ListenBrainz Parquet dumps (or a saved JSONL sample) and publishes
-one JSON message per listen to the Kafka topic "listens".
-
-Event time is the original listened_at timestamp from the dump.
-The producer replays at a configurable speed so the stream has realistic
-event-time gaps without waiting for real time to pass.
-
-Usage
------
-# Replay Parquet dumps (sorted by listened_at):
-python producer.py --data ../data/raw/mb/listenbrainz-spark-dump-*/
-
-# Replay the saved sample (no Parquet needed):
-python producer.py --sample ../data/sample/listens_sample.jsonl
-
-# Faster replay (1 hour of event time per 5 seconds wall time):
-python producer.py --data ../data/raw/mb/listenbrainz-spark-dump-*/ --speed 5
-
-Options
--------
---data   GLOB    glob pattern for Parquet dump folders (default: Part 1 dumps)
---sample FILE    replay a saved JSONL sample instead of Parquet
---speed  SECS    wall-clock seconds per simulated hour of event time (default: 10)
---topic  NAME    Kafka topic name (default: listens)
---broker HOST    Kafka broker address (default: localhost:9094)
---save-sample N  save the first N messages to data/sample/listens_sample.jsonl
-                 (default: 10000, set 0 to disable)
-"""
-
 import argparse
-import glob
+import gzip
+import heapq
 import json
 import os
+import random
+import signal
+import sys
 import time
-from datetime import timezone
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
 
-import pandas as pd
 from confluent_kafka import Producer
 
-# ── defaults ──────────────────────────────────────────────────────────────────
-DEFAULT_DATA_GLOB = "../data/raw/mb/listenbrainz-spark-dump-*/"
-DEFAULT_SPEED     = 10          # seconds of wall time per hour of event time
-DEFAULT_TOPIC     = "listens"
-DEFAULT_BROKER    = "localhost:9094"
-DEFAULT_SAVE_N    = 10_000
-SAMPLE_PATH       = "../data/sample/listens_sample.jsonl"
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "data" / "sample" / "listens_sample.jsonl.gz"
+LB_API = "https://api.listenbrainz.org/1/user/{user}/listens"
+USER_AGENT = os.getenv("LB_USER_AGENT", "dpa-student-project/0.1 ( https://listenbrainz.org )")
 
-# columns we keep in each message (everything else is dropped to save bandwidth)
-KEEP_COLS = [
-    "listened_at",
-    "user_id",
-    "artist_name",
-    "artist_credit_mbids",
-    "recording_mbid",
-    "artist_credit_id",
-]
+running = True
 
 
-def delivery_report(err, msg):
-    if err:
-        print(f"[producer] delivery error: {err}")
+def stop(*_):
+    global running
+    running = False
 
 
-def ts_to_epoch(ts) -> float:
-    """Convert various timestamp types to a Unix epoch float."""
-    if ts is None:
-        return None
-    try:
-        if pd.isna(ts):
-            return None
-    except (TypeError, ValueError):
-        pass
-    if hasattr(ts, "timestamp"):
-        return ts.timestamp()
-    # numpy datetime64 or integer
-    try:
-        return float(pd.Timestamp(ts).timestamp())
-    except Exception:
-        return float(ts)
+def parse_iso(s: str) -> datetime:
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
-def row_to_message(row: dict) -> dict:
-    """Convert a DataFrame row dict to the JSON message schema."""
-    listened_at = row.get("listened_at")
-    epoch = ts_to_epoch(listened_at)
-    mbids = row.get("artist_credit_mbids")
+def to_iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+class Sender:
+    """Thin wrapper around confluent_kafka.Producer that keeps counters."""
+
+    def __init__(self, bootstrap: str, topic: str):
+        self.topic = topic
+        self.p = Producer({"bootstrap.servers": bootstrap, "linger.ms": 50,
+                           "client.id": "listens-producer"})
+        self.sent = 0
+        self.failed = 0
+
+    def _cb(self, err, _msg):
+        if err is not None:
+            self.failed += 1
+
+    def send(self, key, value: str):
+        while True:
+            try:
+                self.p.produce(self.topic, key=None if key is None else str(key),
+                               value=value.encode("utf-8"), on_delivery=self._cb)
+                break
+            except BufferError:          # local queue full: let it drain
+                self.p.poll(0.5)
+        self.sent += 1
+        self.p.poll(0)
+
+    def close(self):
+        self.p.flush(30)
+
+
+def user_key(ev: dict):
+    return ev.get("user_id") if ev.get("user_id") is not None else ev.get("user_name")
+
+
+# --------------------------------------------------------------------------- replay
+def replay(a, sender: Sender):
+    rng = random.Random(a.seed)
+    late_heap = []                 # (release_data_time, seq, line)
+    seq = 0
+    stats = {"read": 0, "late_held": 0, "duplicated": 0, "malformed": 0}
+
+    first_data_t = None
+    start_wall = time.monotonic()
+
+    def wait_until(data_t: float):
+        if a.speed <= 0 or first_data_t is None:
+            return
+        target = start_wall + (data_t - first_data_t) / a.speed
+        while running:
+            delay = target - time.monotonic()
+            if delay <= 0:
+                return
+            sender.p.poll(min(delay, 0.2))
+
+    def flush_late(upto: float):
+        while late_heap and late_heap[0][0] <= upto:
+            _, _, held = heapq.heappop(late_heap)
+            sender.send(held[0], held[1])
+
+    # Data time of the last event that will be replayed: an event is only held
+    # back if it can be released (data_t + late_minutes) before the replay ends,
+    # so every injected late event arrives EXACTLY late_minutes late.
+    last_data_t = None
+    if a.late_fraction > 0:
+        with gzip.open(a.sample, "rt", encoding="utf-8") as f:
+            for i, line in enumerate(f):
+                if a.limit and i >= a.limit:
+                    break
+                if line.strip():
+                    last_data_t = parse_iso(json.loads(line)["created"]).timestamp()
+
+    with gzip.open(a.sample, "rt", encoding="utf-8") as f:
+        for line in f:
+            if not running or (a.limit and stats["read"] >= a.limit):
+                break
+            line = line.strip()
+            if not line:
+                continue
+            ev = json.loads(line)
+            stats["read"] += 1
+            data_t = parse_iso(ev["created"]).timestamp()
+            if first_data_t is None:
+                first_data_t = data_t
+
+            wait_until(data_t)
+            flush_late(data_t)
+            key = user_key(ev)
+
+            r = rng.random()
+            if r < a.malformed_fraction:
+                stats["malformed"] += 1
+                broken = rng.choice([line[: len(line) // 2],            # truncated JSON
+                                     line.replace('"listened_at"', '"listened_at_x"'),  # missing field
+                                     "not json at all"])
+                sender.send(key, broken)
+                continue
+            if (r < a.malformed_fraction + a.late_fraction
+                    and data_t + a.late_minutes * 60 <= last_data_t):
+                stats["late_held"] += 1
+                seq += 1
+                heapq.heappush(late_heap, (data_t + a.late_minutes * 60, seq, (key, line)))
+                continue
+
+            sender.send(key, line)
+            if rng.random() < a.dup_fraction:
+                stats["duplicated"] += 1
+                sender.send(key, line)
+
+            if stats["read"] % 5000 == 0:
+                print(f"  {stats['read']:>7,} read | data time {ev['created']} | sent {sender.sent:,}",
+                      flush=True)
+
+    # safety net (normally empty: every held event was released on time above)
+    flush_late(float("inf"))
+    return stats
+
+
+# --------------------------------------------------------------------------- live
+def lb_get(user: str, min_ts: int, count: int = 100):
+    url = LB_API.format(user=urllib.parse.quote(user)) + "?" + urllib.parse.urlencode(
+        {"min_ts": min_ts, "count": count})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    token = os.getenv("LB_TOKEN")
+    if token:
+        req.add_header("Authorization", f"Token {token}")
+    with urllib.request.urlopen(req, timeout=20) as r:
+        body = json.load(r)
+        reset_in = float(r.headers.get("X-RateLimit-Reset-In") or 0)
+        remaining = int(r.headers.get("X-RateLimit-Remaining") or 1)
+    return body["payload"]["listens"], remaining, reset_in
+
+
+def normalise(listen: dict) -> dict:
+    """API listen -> same flat record as the Spark dump / replay sample."""
+    tm = listen.get("track_metadata") or {}
+    mm = tm.get("mbid_mapping") or {}
     return {
-        "event_time":           epoch,                          # Unix seconds (float)
-        "user_id":              int(row["user_id"]) if row.get("user_id") is not None and not pd.isna(row["user_id"]) else None,
-        "artist_name":          row.get("artist_name"),
-        "artist_credit_mbids":  list(mbids) if mbids is not None else [],
-        "recording_mbid":       row.get("recording_mbid"),
-        "artist_credit_id":     int(row["artist_credit_id"]) if row.get("artist_credit_id") is not None and not pd.isna(row["artist_credit_id"]) else None,
+        "listened_at": to_iso(listen["listened_at"]) if listen.get("listened_at") is not None else None,
+        "created": to_iso(listen["inserted_at"]) if listen.get("inserted_at") is not None else None,
+        "user_id": None,
+        "user_name": listen.get("user_name"),
+        "recording_msid": listen.get("recording_msid"),
+        "artist_name": tm.get("artist_name"),
+        "artist_credit_id": None,
+        "release_name": tm.get("release_name"),
+        "release_mbid": mm.get("release_mbid"),
+        "recording_name": tm.get("track_name"),
+        "recording_mbid": mm.get("recording_mbid"),
+        "artist_credit_mbids": mm.get("artist_mbids"),
     }
 
 
-def iter_parquet(data_glob: str):
-    """Yield rows sorted by listened_at using a heap merge — one file at a time in RAM."""
-    import heapq
+def live(a, sender: Sender):
+    users = [u.strip() for u in a.users.split(",") if u.strip()]
+    if not users:
+        raise SystemExit("--mode live needs --users name1,name2,...")
+    since = {u: int(time.time()) - a.lookback_minutes * 60 for u in users}
+    rec = None
+    if a.record:
+        # relative paths are taken from the repository root, like the replay sample
+        rec_path = Path(a.record) if Path(a.record).is_absolute() else ROOT / a.record
+        rec_path.parent.mkdir(parents=True, exist_ok=True)
+        rec = gzip.open(rec_path, "at", encoding="utf-8")
+        print(f"recording to {rec_path}")
+    stats = {"api_calls": 0, "api_errors": 0, "listens": 0}
+    print(f"live mode: polling {len(users)} users every {a.poll_seconds}s"
+          + (f" for {a.run_seconds:g}s" if a.run_seconds else " (Ctrl+C to stop)"))
+    end = time.monotonic() + a.run_seconds if a.run_seconds else float("inf")
+    try:
+        while running and time.monotonic() < end:
+            loop_start = time.monotonic()
+            for u in users:
+                if not running:
+                    break
+                try:
+                    listens, remaining, reset_in = lb_get(u, since[u])
+                    stats["api_calls"] += 1
+                except urllib.error.HTTPError as e:
+                    stats["api_errors"] += 1
+                    if e.code == 429:
+                        wait = float(e.headers.get("X-RateLimit-Reset-In") or 10)
+                        print(f"  rate limited, waiting {wait:.0f}s")
+                        time.sleep(wait)
+                    else:
+                        print(f"  {u}: HTTP {e.code}")
+                    continue
+                except (urllib.error.URLError, TimeoutError) as e:
+                    stats["api_errors"] += 1
+                    print(f"  {u}: {e}")
+                    time.sleep(1)
+                    continue
 
-    folders = sorted(glob.glob(data_glob))
-    if not folders:
-        raise FileNotFoundError(f"No folders matched: {data_glob}")
+                # API returns newest first -> send oldest first
+                for listen in sorted(listens, key=lambda x: x.get("listened_at") or 0):
+                    rec_line = json.dumps(normalise(listen), ensure_ascii=False)
+                    sender.send(user_key(json.loads(rec_line)), rec_line)
+                    if rec:
+                        rec.write(rec_line + "\n")
+                    stats["listens"] += 1
+                    since[u] = max(since[u], int(listen.get("listened_at") or 0))
 
-    files = []
-    for folder in folders:
-        files.extend(sorted(glob.glob(os.path.join(folder, "*.parquet"))))
-    if not files:
-        raise FileNotFoundError("No .parquet files found inside the matched folders.")
-    print(f"[producer] merging {len(files)} parquet file(s) via heap (low-memory) …")
-
-    def file_iter(path):
-        import pyarrow.parquet as pq
-        table = pq.read_table(path, columns=KEEP_COLS)
-        table = table.sort_by("listened_at")
-        for batch in table.to_batches(max_chunksize=1000):
-            df = batch.to_pandas()
-            for row in df.itertuples(index=False):
-                yield row._asdict()
-
-    iters = [file_iter(f) for f in files]
-
-    # heap entries: (listened_at_epoch, tie_breaker, row_dict, iterator)
-    heap = []
-    for i, it in enumerate(iters):
-        try:
-            row = next(it)
-            ts = ts_to_epoch(row.get("listened_at")) or 0
-            heapq.heappush(heap, (ts, i, row, it))
-        except StopIteration:
-            pass
-
-    while heap:
-        ts, i, row, it = heapq.heappop(heap)
-        yield row
-        try:
-            nxt = next(it)
-            nts = ts_to_epoch(nxt.get("listened_at")) or 0
-            heapq.heappush(heap, (nts, i, nxt, it))
-        except StopIteration:
-            pass
-
-
-def iter_sample(sample_path: str):
-    """Yield rows from a saved JSONL sample file."""
-    with open(sample_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                yield json.loads(line)
-
-
-def run(args):
-    producer = Producer({"bootstrap.servers": args.broker})
-
-    # open sample file for writing if requested
-    save_n    = args.save_sample
-    sample_fh = None
-    saved     = 0
-    if save_n > 0:
-        os.makedirs(os.path.dirname(os.path.abspath(SAMPLE_PATH)), exist_ok=True)
-        sample_fh = open(SAMPLE_PATH, "w", encoding="utf-8")
-        print(f"[producer] will save first {save_n:,} messages to {SAMPLE_PATH}")
-
-    # choose source
-    if args.sample:
-        source = iter_sample(args.sample)
-        print(f"[producer] replaying sample: {args.sample}")
-    else:
-        source = iter_parquet(args.data)
-
-    seconds_per_hour = args.speed          # wall-clock seconds per simulated hour
-    scale            = seconds_per_hour / 3600.0   # wall-clock seconds per event-time second
-
-    prev_event_time  = None
-    wall_start       = time.monotonic()
-    sent             = 0
-
-    print(f"[producer] speed: 1 simulated hour = {seconds_per_hour}s wall time")
-    print(f"[producer] topic: {args.topic}  broker: {args.broker}")
-    print("[producer] starting …")
-
-    for raw in source:
-        msg = row_to_message(raw)
-
-        # ── timing: sleep to maintain replay speed ────────────────────────────
-        et = msg["event_time"]
-        if et is not None and prev_event_time is not None:
-            event_delta  = et - prev_event_time          # seconds of event time
-            wall_delta   = event_delta * scale           # seconds of wall time to wait
-            if wall_delta > 0:
-                elapsed = time.monotonic() - wall_start
-                target  = elapsed + wall_delta
-                sleep_s = target - (time.monotonic() - wall_start)
-                if sleep_s > 0:
-                    time.sleep(sleep_s)
-        prev_event_time = et
-
-        # ── publish ───────────────────────────────────────────────────────────
-        payload = json.dumps(msg, default=str).encode("utf-8")
-        producer.produce(args.topic, value=payload, callback=delivery_report)
-        producer.poll(0)
-        sent += 1
-
-        # ── save sample ───────────────────────────────────────────────────────
-        if sample_fh and saved < save_n:
-            sample_fh.write(json.dumps(msg, default=str) + "\n")
-            saved += 1
-            if saved == save_n:
-                sample_fh.close()
-                sample_fh = None
-                print(f"[producer] sample saved ({save_n:,} messages).")
-
-        if sent % 10_000 == 0:
-            print(f"[producer] {sent:,} messages sent …")
-
-    producer.flush()
-    if sample_fh:
-        sample_fh.close()
-    print(f"[producer] done. {sent:,} messages sent in total.")
+                # API limit: about one call per second, respect the headers
+                time.sleep(max(1.0, reset_in if remaining <= 1 else 0))
+            print(f"  {time.strftime('%H:%M:%S')} listens sent so far: {stats['listens']:,}", flush=True)
+            rest = min(a.poll_seconds - (time.monotonic() - loop_start), end - time.monotonic())
+            while running and rest > 0:
+                time.sleep(min(rest, 0.5))
+                rest -= 0.5
+    finally:
+        if rec:
+            rec.close()
+    return stats
 
 
 def main():
-    p = argparse.ArgumentParser(description="ListenBrainz Kafka producer (replay mode)")
-    p.add_argument("--data",        default=DEFAULT_DATA_GLOB,
-                   help="glob pattern for Parquet dump folders")
-    p.add_argument("--sample",      default=None,
-                   help="replay a saved JSONL sample file instead of Parquet")
-    p.add_argument("--speed",       type=float, default=DEFAULT_SPEED,
-                   help="wall-clock seconds per simulated hour of event time (default: 10)")
-    p.add_argument("--topic",       default=DEFAULT_TOPIC)
-    p.add_argument("--broker",      default=DEFAULT_BROKER)
-    p.add_argument("--save-sample", type=int, default=DEFAULT_SAVE_N,
-                   dest="save_sample",
-                   help="save first N messages to data/sample/listens_sample.jsonl (0 = off)")
-    args = p.parse_args()
-    run(args)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--mode", choices=["replay", "live"], default="replay")
+    p.add_argument("--bootstrap", default=os.getenv("KAFKA_BOOTSTRAP", "kafka:9092"))
+    p.add_argument("--topic", default="listens")
+    # replay
+    p.add_argument("--sample", default=str(SAMPLE))
+    p.add_argument("--speed", type=float, default=60.0,
+                   help="replay speed factor (60 = 1 h of data per minute, 0 = as fast as possible)")
+    p.add_argument("--limit", type=int, default=0, help="stop after N events (0 = all)")
+    p.add_argument("--late-fraction", type=float, default=0.0)
+    p.add_argument("--late-minutes", type=float, default=60.0)
+    p.add_argument("--dup-fraction", type=float, default=0.0)
+    p.add_argument("--malformed-fraction", type=float, default=0.0)
+    p.add_argument("--seed", type=int, default=42)
+    # live
+    p.add_argument("--users", default="", help="comma-separated ListenBrainz user names")
+    p.add_argument("--poll-seconds", type=float, default=30.0)
+    p.add_argument("--lookback-minutes", type=int, default=60)
+    p.add_argument("--run-seconds", type=float, default=0,
+                   help="live: stop after this many seconds (0 = until Ctrl+C)")
+    p.add_argument("--record", default="", help="also save the live events to this .jsonl.gz")
+    a = p.parse_args()
+    # relative paths are taken from the repository root (scripts run from /workspace)
+    a.sample = str(Path(a.sample) if Path(a.sample).is_absolute() else ROOT / a.sample)
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+
+    sender = Sender(a.bootstrap, a.topic)
+    t0 = time.monotonic()
+    print(f"producer: mode={a.mode} topic={a.topic} bootstrap={a.bootstrap}"
+          + (f" speed=x{a.speed:g}" if a.mode == "replay" else ""), flush=True)
+    try:
+        stats = replay(a, sender) if a.mode == "replay" else live(a, sender)
+    finally:
+        sender.close()
+    elapsed = time.monotonic() - t0
+    print(f"done in {elapsed:.1f}s | messages sent {sender.sent:,} | delivery failures {sender.failed:,}")
+    print("stats:", json.dumps(stats))
+    if sender.failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
