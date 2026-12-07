@@ -22,6 +22,8 @@ Both datasets come from the MetaBrainz Foundation and are released under CC0.
 - Docker and Docker Compose, installed and running
 - At least 15-20 GB of free disk space (compressed dumps and extracted tables)
 
+Part 2 only needs Docker: its Part 1 tables and the recorded sample are in the repository.
+
 ## How to reproduce (Part 1)
 
 1. **Clone the repository and install the tools** (Ubuntu/Debian):
