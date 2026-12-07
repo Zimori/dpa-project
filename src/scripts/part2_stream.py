@@ -13,7 +13,7 @@ from pyspark.sql.types import (ArrayType, LongType, StringType, StructField,
 
 from spark_session import get_spark, read_kafka
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CHECKPOINTS = ROOT / "data" / "checkpoints"
 
 # Explicit schema of one message (all fields nullable: we decide what to do

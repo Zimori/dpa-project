@@ -14,7 +14,7 @@ from pyspark.sql import functions as F
 from part2_stream import parse_listens
 from spark_session import get_spark, read_kafka
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 UUID_RE = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 MIN_EVENT_TIME = "2002-01-01 00:00:00"
 FUTURE_TOLERANCE = "INTERVAL 1 HOUR"

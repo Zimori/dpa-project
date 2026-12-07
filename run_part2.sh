@@ -45,33 +45,33 @@ step 00_topic_listens "Created|exists" "${TOPICS[@]}" --create --if-not-exists -
 
 # 1. Part 1 tables + historical reference
 if [ $SKIP_PREPARE -eq 0 ]; then
-  step 01_prepare_tables "artist_clean|artist_country" "${PY[@]}" work/src/part2_prepare_tables.py
-  step 02_baseline "countries \(incl|candidate artists" "${PY[@]}" work/src/part2_baseline.py
+  step 01_prepare_tables "artist_clean|artist_country" "${PY[@]}" work/src/scripts/part2_prepare_tables.py
+  step 02_baseline "countries \(incl|candidate artists" "${PY[@]}" work/src/scripts/part2_baseline.py
 fi
 
 # 2. replay the recorded sample into Kafka
 step 03_producer "^done in|^stats" "${PY[@]}" work/src/producer.py --mode replay --speed 60
 
 # 3. Kafka -> Spark with explicit schema, cleaning, windows + watermark
-step 04_read_kafka "micro-batches in" "${PY[@]}" work/src/part2_stream.py
+step 04_read_kafka "micro-batches in" "${PY[@]}" work/src/scripts/part2_stream.py
 step 05_clean "messages read from Kafka|duplicates dropped|too late \(beyond|rows written to listens_clean" \
-  "${PY[@]}" work/src/part2_clean.py
-step 06_window_wm3h "too late \(beyond|windows final" "${PY[@]}" work/src/part2_window.py
-step 07_window_wm30m "too late \(beyond|dedupeWithinWatermark" "${PY[@]}" work/src/part2_window.py \
+  "${PY[@]}" work/src/scripts/part2_clean.py
+step 06_window_wm3h "too late \(beyond|windows final" "${PY[@]}" work/src/scripts/part2_window.py
+step 07_window_wm30m "too late \(beyond|dedupeWithinWatermark" "${PY[@]}" work/src/scripts/part2_window.py \
   --watermark "30 minutes" --run window_wm30m
 
 # 4. too-late events experiment (5 % of the events sent 200 min late, watermark 3 h)
 step 08_producer_late "^stats" "${PY[@]}" work/src/producer.py --speed 0 --topic listens-late \
   --late-fraction 0.05 --late-minutes 200
-step 09_window_late "too late \(beyond" "${PY[@]}" work/src/part2_window.py --topic listens-late --run window_late200
+step 09_window_late "too late \(beyond" "${PY[@]}" work/src/scripts/part2_window.py --topic listens-late --run window_late200
 
 # 5. final pipeline (join with Part 1, sink + checkpoint), restart test, analysis
-step 10_pipeline "rows written|batches committed" "${PY[@]}" work/src/part2_pipeline.py
-step 11_restart_stop ">>> stopping|batches committed" "${PY[@]}" work/src/part2_pipeline.py \
+step 10_pipeline "rows written|batches committed" "${PY[@]}" work/src/scripts/part2_pipeline.py
+step 11_restart_stop ">>> stopping|batches committed" "${PY[@]}" work/src/scripts/part2_pipeline.py \
   --run restart --stop-after-batches 20
-step 12_restart_resume "restarting from|IDENTICAL|results differ" "${PY[@]}" work/src/part2_pipeline.py \
+step 12_restart_resume "restarting from|IDENTICAL|results differ" "${PY[@]}" work/src/scripts/part2_pipeline.py \
   --run restart --keep --compare-with pipeline
-step 13_analysis "total variation distance|Spikes in a single window" "${PY[@]}" work/src/part2_analysis.py
+step 13_analysis "total variation distance|Spikes in a single window" "${PY[@]}" work/src/scripts/part2_analysis.py
 
 "${TOPICS[@]}" --delete --topic listens-late > /dev/null 2>&1
 summary

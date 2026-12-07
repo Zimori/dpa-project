@@ -15,7 +15,7 @@ from part2_clean import clean_listens, validate
 from part2_stream import parse_listens
 from spark_session import get_spark, read_kafka
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 # delay buckets (minutes) used for the histogram
 BUCKETS = [1, 5, 15, 30, 60, 90, 120, 180, 360, 1440]
 

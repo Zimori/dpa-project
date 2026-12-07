@@ -10,7 +10,7 @@ from pyspark.sql.types import (ArrayType, LongType, StringType, StructField,
 
 from spark_session import get_spark
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw" / "mb"
 PROCESSED = ROOT / "data" / "processed"
 SAMPLE_START, SAMPLE_END = "2026-10-05 18:00:00", "2026-10-05 22:00:00"

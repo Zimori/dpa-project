@@ -14,7 +14,7 @@ from part2_stream import parse_listens
 from part2_window import StateMonitor
 from spark_session import get_spark, read_kafka
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PROCESSED = ROOT / "data" / "processed"
 
 

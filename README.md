@@ -61,11 +61,11 @@ The Jupyter web interface is then available at http://localhost:8889.
 ```
 data/sample (replay) or ListenBrainz API (live)
    → src/producer.py → Kafka topic `listens`
-   → Spark Structured Streaming (src/part2_pipeline.py):
+   → Spark Structured Streaming (src/scripts/part2_pipeline.py):
        explicit schema → cleaning / quarantine → watermark 3 h + de-duplication
        → join with Part 1 table artist_country → 10-min windows
    → Parquet sink + checkpoint (data/stream/pipeline)
-   → src/part2_analysis.py: comparison with the Part 1 baselines
+   → src/scripts/part2_analysis.py: comparison with the Part 1 baselines
 ```
 
 ### Stream
@@ -84,17 +84,17 @@ All commands run from the repository root. Step 2 is optional: the tables it bui
 docker compose up -d --build
 
 # 2. (optional, needs get_data.sh) rebuild the Part 1 tables used by the stream and the historical baseline
-docker compose exec jupyter python work/src/part2_prepare_tables.py
-docker compose exec jupyter python work/src/part2_baseline.py
+docker compose exec jupyter python work/src/scripts/part2_prepare_tables.py
+docker compose exec jupyter python work/src/scripts/part2_baseline.py
 
 # 3. Producer - replay mode (--speed 60 = one hour of data per minute)
 docker compose exec jupyter python work/src/producer.py --mode replay --speed 60
 
 # 4. Streaming query (processes the topic, writes data/stream/pipeline/windows)
-docker compose exec jupyter python work/src/part2_pipeline.py
+docker compose exec jupyter python work/src/scripts/part2_pipeline.py
 
 # 5. Analysis (prints the results, writes CSV in data/stream/pipeline/analysis/)
-docker compose exec jupyter python work/src/part2_analysis.py
+docker compose exec jupyter python work/src/scripts/part2_analysis.py
 ```
 
 **Producer - live mode** (public ListenBrainz users, at most one API call per second; `--record` saves the events so the session can be replayed with `--sample`):

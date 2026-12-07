@@ -57,34 +57,34 @@ Invoke-Step "00_topic_listens" ($kafkaTopics + @("--create", "--if-not-exists", 
 
 # --- 1. Part 1 tables + historical reference
 if (-not $SkipPrepare) {
-    Invoke-Step "01_prepare_tables" ($py + "work/src/part2_prepare_tables.py") @("artist_clean", "artist_country")
-    Invoke-Step "02_baseline" ($py + "work/src/part2_baseline.py") @("countries \(incl", "candidate artists")
+    Invoke-Step "01_prepare_tables" ($py + "work/src/scripts/part2_prepare_tables.py") @("artist_clean", "artist_country")
+    Invoke-Step "02_baseline" ($py + "work/src/scripts/part2_baseline.py") @("countries \(incl", "candidate artists")
 }
 
 # --- 2. replay the recorded sample into Kafka
 Invoke-Step "03_producer" ($py + @("work/src/producer.py", "--mode", "replay", "--speed", "60")) @("^done in", "^stats")
 
 # --- 3. Kafka -> Spark with explicit schema, cleaning, windows + watermark
-Invoke-Step "04_read_kafka" ($py + "work/src/part2_stream.py") @("micro-batches in")
-Invoke-Step "05_clean" ($py + "work/src/part2_clean.py") @("messages read from Kafka", "duplicates dropped",
+Invoke-Step "04_read_kafka" ($py + "work/src/scripts/part2_stream.py") @("micro-batches in")
+Invoke-Step "05_clean" ($py + "work/src/scripts/part2_clean.py") @("messages read from Kafka", "duplicates dropped",
     "too late \(beyond", "rows written to listens_clean")
-Invoke-Step "06_window_wm3h" ($py + "work/src/part2_window.py") @("too late \(beyond", "windows final")
-Invoke-Step "07_window_wm30m" ($py + @("work/src/part2_window.py", "--watermark", "30 minutes",
+Invoke-Step "06_window_wm3h" ($py + "work/src/scripts/part2_window.py") @("too late \(beyond", "windows final")
+Invoke-Step "07_window_wm30m" ($py + @("work/src/scripts/part2_window.py", "--watermark", "30 minutes",
     "--run", "window_wm30m")) @("too late \(beyond", "dedupeWithinWatermark")
 
 # --- 4. too-late events experiment (5 % of the events sent 200 min late, watermark 3 h)
 Invoke-Step "08_producer_late" ($py + @("work/src/producer.py", "--speed", "0", "--topic", "listens-late",
     "--late-fraction", "0.05", "--late-minutes", "200")) @("^stats")
-Invoke-Step "09_window_late" ($py + @("work/src/part2_window.py", "--topic", "listens-late",
+Invoke-Step "09_window_late" ($py + @("work/src/scripts/part2_window.py", "--topic", "listens-late",
     "--run", "window_late200")) @("too late \(beyond")
 
 # --- 5. final pipeline (join with Part 1, sink + checkpoint), restart test, analysis
-Invoke-Step "10_pipeline" ($py + "work/src/part2_pipeline.py") @("rows written", "batches committed")
-Invoke-Step "11_restart_stop" ($py + @("work/src/part2_pipeline.py", "--run", "restart",
+Invoke-Step "10_pipeline" ($py + "work/src/scripts/part2_pipeline.py") @("rows written", "batches committed")
+Invoke-Step "11_restart_stop" ($py + @("work/src/scripts/part2_pipeline.py", "--run", "restart",
     "--stop-after-batches", "20")) @(">>> stopping", "batches committed")
-Invoke-Step "12_restart_resume" ($py + @("work/src/part2_pipeline.py", "--run", "restart", "--keep",
+Invoke-Step "12_restart_resume" ($py + @("work/src/scripts/part2_pipeline.py", "--run", "restart", "--keep",
     "--compare-with", "pipeline")) @("restarting from", "IDENTICAL", "results differ")
-Invoke-Step "13_analysis" ($py + "work/src/part2_analysis.py") @("total variation distance",
+Invoke-Step "13_analysis" ($py + "work/src/scripts/part2_analysis.py") @("total variation distance",
     "Spikes in a single window")
 
 & docker @kafkaTopics --delete --topic listens-late *> $null

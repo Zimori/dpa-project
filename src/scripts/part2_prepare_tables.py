@@ -8,7 +8,7 @@ from pyspark.sql.types import IntegerType, StringType, StructField, StructType
 
 from spark_session import get_spark
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MBDUMP = ROOT / "data" / "raw" / "mb" / "mbdump"
 PROCESSED = ROOT / "data" / "processed"
 
