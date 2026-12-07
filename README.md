@@ -61,10 +61,10 @@ The Jupyter web interface is then available at http://localhost:8889.
 ```
 data/sample (replay) or ListenBrainz API (live)
    → src/producer.py → Kafka topic `listens`
-   → Spark Structured Streaming (src/scripts/part2_pipeline.py):
+   → Spark Structured Streaming (src/part2.ipynb):
        explicit schema → cleaning / quarantine → watermark 3 h + de-duplication
-       → join with Part 1 table artist_country → 10-min windows
-   → Parquet sink + checkpoint (data/stream/pipeline)
+       → join with Part 1 tables artist_country and artist_baseline → 10-min windows
+   → Parquet sink + checkpoint (data/stream/notebook)
    → src/scripts/part2_analysis.py: comparison with the Part 1 baselines
 ```
 
@@ -90,12 +90,33 @@ docker compose exec jupyter python work/src/scripts/part2_baseline.py
 # 3. Producer - replay mode (--speed 60 = one hour of data per minute)
 docker compose exec jupyter python work/src/producer.py --mode replay --speed 60
 
-# 4. Streaming query (processes the topic, writes data/stream/pipeline/windows)
-docker compose exec jupyter python work/src/scripts/part2_pipeline.py
+# 4. Producer for the too-late events test (section 4 of the notebook):
+#    5 % of the listens held back and sent 200 min late, on the topic listens-late
+docker compose exec jupyter python work/src/producer.py --speed 0 --topic listens-late \
+  --late-fraction 0.05 --late-minutes 200
+```
 
-# 5. Analysis (prints the results, writes CSV in data/stream/pipeline/analysis/)
+5. **Streaming notebook.** In Jupyter (http://localhost:8889), open `src/part2.ipynb` and run all cells in order:
+
+| Section | What it does |
+|---|---|
+| 1. Read the Kafka topic | explicit schema, JSON parsing, first micro-batch |
+| 2. Cleaning | status per message, quarantine, de-duplication within a 3 h watermark |
+| 3. Event-time windows | 10-min windows, 3 h vs 30 min watermark |
+| 4. Too-late events | same windows on `listens-late` |
+| 5. Join with the Part 1 tables | country and followed artists per window |
+| 6. Restart from the checkpoint | stop after 20 micro-batches, restart, same result |
+
+Outputs and checkpoints are in `data/stream/notebook/` and `data/checkpoints/notebook/`, emptied at each run.
+
+6. **Analysis** (comparison with the Part 1 baselines, not in the notebook yet). It reads the output of the pipeline script:
+
+```bash
+docker compose exec jupyter python work/src/scripts/part2_pipeline.py
 docker compose exec jupyter python work/src/scripts/part2_analysis.py
 ```
+
+`src/scripts/` holds the first version of Part 2 as Python scripts. They give the same results as the notebook and are used by `run_part2.sh`.
 
 **Producer - live mode** (public ListenBrainz users, at most one API call per second; `--record` saves the events so the session can be replayed with `--sample`):
 
@@ -106,9 +127,9 @@ docker compose exec jupyter python work/src/producer.py --mode live --users name
 
 Set a User-Agent with a contact in the environment variable `LB_USER_AGENT`, as asked by ListenBrainz.
 
-**Continuous mode:** add `--run-seconds N` to `part2_pipeline.py` to keep the query running on new events (trigger every 10 s).
+**Continuous mode (scripts):** add `--run-seconds N` to `part2_pipeline.py` to keep the query running on new events (trigger every 10 s).
 
-**All steps and experiments at once** (cleaning, watermark, late events, stop/restart, analysis), with a summary at the end:
+**All steps and experiments at once, with the scripts** (cleaning, watermark, late events, stop/restart, analysis), with a summary at the end:
 
 ```bash
 ./run_part2.sh --skip-prepare                                         # Linux / macOS
