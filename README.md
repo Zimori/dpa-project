@@ -65,7 +65,7 @@ data/sample (replay) or ListenBrainz API (live)
        explicit schema → cleaning / quarantine → watermark 3 h + de-duplication
        → join with Part 1 tables artist_country and artist_baseline → 10-min windows
    → Parquet sink + checkpoint (data/stream/notebook)
-   → src/scripts/part2_analysis.py: comparison with the Part 1 baselines
+   → comparison with the Part 1 baselines (same notebook)
 ```
 
 ### Stream
@@ -106,15 +106,9 @@ docker compose exec jupyter python work/src/producer.py --speed 0 --topic listen
 | 4. Too-late events | same windows on `listens-late` |
 | 5. Join with the Part 1 tables | country and followed artists per window |
 | 6. Restart from the checkpoint | stop after 20 micro-batches, restart, same result |
+| 7. Comparison with the history | countries and followed artists vs the 6-8 Oct history, spikes per window |
 
 Outputs and checkpoints are in `data/stream/notebook/` and `data/checkpoints/notebook/`, emptied at each run.
-
-6. **Analysis** (comparison with the Part 1 baselines, not in the notebook yet). It reads the output of the pipeline script:
-
-```bash
-docker compose exec jupyter python work/src/scripts/part2_pipeline.py
-docker compose exec jupyter python work/src/scripts/part2_analysis.py
-```
 
 `src/scripts/` holds the first version of Part 2 as Python scripts. They give the same results as the notebook and are used by `run_part2.sh`.
 
