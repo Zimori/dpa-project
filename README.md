@@ -54,6 +54,8 @@ The Jupyter web interface is then available at http://localhost:8889.
 
 4. **Run the pipeline.** In Jupyter, open `src/part1.ipynb` and run all cells in order. The notebook does the ingestion, the data cleaning and the Spark SQL analysis. Parquet tables are in `work/data/processed/`.
 
+The notebook reads only the 12 ListenBrainz dumps of 6–18 October 2026 (39,431,528 listens) used in the Part 1 report. MetaBrainz no longer hosts them, so with newer dumps from `get_data.sh` the notebook stops at the dump check.
+
 ---
 
 ## Part 2 – Velocity (Kafka + Spark Structured Streaming)
@@ -79,7 +81,7 @@ data/sample (replay) or ListenBrainz API (live)
 
 ### How to run
 
-All commands run from the repository root. Step 2 is optional: the tables it builds are already in `data/processed/` (built from the 6-8 October dumps, which are no longer online), so no download is needed.
+All commands run from the repository root. Step 2 is optional: the tables it builds are already in `data/processed/` (built from the 6-8 October dumps, a subset of the Part 1 data, which are no longer online), so no download is needed.
 
 ```bash
 # 1. Start Kafka and Spark (Jupyter container)
