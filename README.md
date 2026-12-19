@@ -6,6 +6,7 @@ This repository contains our DISS-DPA project.
 
 - **Part 1 (Volume)** uses Spark SQL on ListenBrainz listening data joined with MusicBrainz artist metadata.
 - **Part 2 (Velocity)** replays timestamped ListenBrainz listens through Kafka and processes them with Spark Structured Streaming, joined with the Part 1 Parquet tables. Sub-question: *can we detect shifts in artist popularity or cross-country reach in real time as listening events arrive?* See [Part 2](#part-2--velocity-kafka--spark-structured-streaming).
+- **Part 3 (Graphs)** builds a graph of artists with GraphFrames from the Part 1 tables. Sub-question: *which artists bridge national music communities, and is this role linked to Parts 1 and 2?* See [Part 3](#part-3--graphs-graphframes).
 
 ## Data
 
@@ -44,7 +45,7 @@ sudo apt update && sudo apt install -y curl lbzip2 tar
 
 This downloads the MusicBrainz full export and the ListenBrainz dumps, and keeps only the tables we need. The MusicBrainz export is about 7.2 GB and can take over an hour.
 
-3. **Start the environment** (Kafka + JupyterLab with PySpark 3.5.3 and the Kafka connector):
+3. **Start the environment** (Kafka + JupyterLab with PySpark 3.5.3, the Kafka connector and GraphFrames):
 
 ```bash
    docker compose up -d --build
@@ -133,3 +134,48 @@ Set a User-Agent with a contact in the environment variable `LB_USER_AGENT`, as 
 ./run_part2.sh --skip-prepare                                         # Linux / macOS
 powershell -ExecutionPolicy Bypass -File run_part2.ps1 -SkipPrepare   # Windows
 ```
+
+---
+
+## Part 3 – Graphs (GraphFrames)
+
+**Sub-question:** which artists bridge national music communities, do these communities follow borders, and is the bridge role linked to the user diversity of Part 1 and the stream lifts of Part 2?
+
+**Graph model** (undirected, weighted property graph)
+- **vertex** = an artist listened in Part 1 (MusicBrainz MBID), with origin country, listens and listeners
+- **edge `co_credit`** = two artists credited on the same listened recording, weight = number of recordings
+- **edge `mb_relation`** = MusicBrainz musical relation (collaboration, member of band, subgroup, supporting musician)
+
+### GraphFrames installation
+
+Nothing to install by hand: the Docker image adds it.
+- Python package `graphframes-py==0.10.1` (`jupyter/requirements.txt`)
+- Spark package `io.graphframes:graphframes-spark3_2.12:0.10.1` (Maven Central), downloaded at build time by `jupyter/warmup.py` and loaded with `get_spark(graphframes=True)` in `src/scripts/spark_session.py`
+
+After a change of these files, rebuild the image: `docker compose up -d --build`.
+
+### How to run
+
+Needs the MusicBrainz dump and the ListenBrainz dumps (`./get_data.sh`), and the Part 1 tables `artist_clean`, `area_clean`, `artist_country`:
+
+```bash
+docker compose up -d --build
+docker compose exec jupyter python work/src/scripts/part2_prepare_tables.py
+```
+
+Then open `src/part3.ipynb` in Jupyter (http://localhost:8889) and run all cells (about 45 min). The notebook runs the scripts below in order and shows their tables. Each script can also be run alone, in the same order:
+
+```bash
+docker compose exec jupyter python work/src/scripts/part3_build_graph.py --min-weight 2 --min-component 3
+```
+
+| Step | Script | What it does |
+|---|---|---|
+| 1. Construction and cleaning | `part3_build_graph.py` | vertices and edges; dangling edges, self-loops, duplicates, parallel edges, weak edges, isolated vertices, small components |
+| 2. Quality rules | `part3_quality_rules.py` | R1 same artist (is person / artist rename) → merge vertices; R2 band member without country → country of the band. Motif queries, repair, counts |
+| 3. Exploration | `part3_explore.py` | degrees, connected components, motifs (triangles, bridge chains), country pairs |
+| 4. Algorithms | `part3_algorithms.py` | PageRank, label propagation, bridge score |
+| 5. Sensitivity | `part3_sensitivity.py` | weak edge threshold 1 / 2 / 3, edge types |
+| 6. Link with Parts 1 and 2 | `part3_link.py` | user diversity (Part 1), stream lifts and spikes (Part 2, needs `data/stream/pipeline/analysis` from `run_part2`) |
+
+If `data/processed/listens_clean` is missing, step 1 rebuilds it from the ListenBrainz dumps with the Part 1 cleaning. Results are in `data/processed/graph/`.
