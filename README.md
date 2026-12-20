@@ -43,7 +43,9 @@ sudo apt update && sudo apt install -y curl lbzip2 tar
    ./get_data.sh
 ```
 
-This downloads the MusicBrainz full export and the ListenBrainz dumps, and keeps only the tables we need. The MusicBrainz export is about 7.2 GB and can take over an hour.
+This downloads the data used in the reports (about 800 MB) from the [`data_for_oct2026` release](https://github.com/Zimori/dpa-project/releases/tag/data_for_oct2026). MetaBrainz no longer serves these dumps.
+
+To test the pipeline with up-to-date data, run `./get_data.sh --latest` in a fresh clone: it downloads the current MusicBrainz full export (about 7.2 GB, can take over an hour) and the current ListenBrainz dumps, as MetaBrainz serves them that day. The numbers will differ from the reports.
 
 3. **Start the environment** (Kafka + JupyterLab with PySpark 3.5.3, the Kafka connector and GraphFrames):
 
@@ -156,14 +158,14 @@ After a change of these files, rebuild the image: `docker compose up -d --build`
 
 ### How to run
 
-Needs the MusicBrainz dump and the ListenBrainz dumps (`./get_data.sh`), and the Part 1 tables `artist_clean`, `area_clean`, `artist_country`:
+Needs the data from `./get_data.sh`. The Part 1 and Part 2 tables it also reads are in the repository.
 
 ```bash
 docker compose up -d --build
 docker compose exec jupyter python work/src/scripts/part2_prepare_tables.py
 ```
 
-Then open `src/part3.ipynb` in Jupyter (http://localhost:8889) and run all cells (about 45 min). The notebook runs the scripts below in order and shows their tables. Each script can also be run alone, in the same order:
+Then open `src/part3.ipynb` in Jupyter (http://localhost:8889) and run all cells (can take some time, depending on the machine (7 to 45mins from our tests)). The notebook runs the scripts below in order and shows their tables. Each script can also be run alone, in the same order:
 
 ```bash
 docker compose exec jupyter python work/src/scripts/part3_build_graph.py --min-weight 2 --min-component 3
@@ -176,6 +178,6 @@ docker compose exec jupyter python work/src/scripts/part3_build_graph.py --min-w
 | 3. Exploration | `part3_explore.py` | degrees, connected components, motifs (triangles, bridge chains), country pairs |
 | 4. Algorithms | `part3_algorithms.py` | PageRank, label propagation, bridge score |
 | 5. Sensitivity | `part3_sensitivity.py` | weak edge threshold 1 / 2 / 3, edge types |
-| 6. Link with Parts 1 and 2 | `part3_link.py` | user diversity (Part 1), stream lifts and spikes (Part 2, needs `data/stream/pipeline/analysis` from `run_part2`) |
+| 6. Link with Parts 1 and 2 | `part3_link.py` | user diversity (Part 1), stream lifts and spikes (Part 2) |
 
 If `data/processed/listens_clean` is missing, step 1 rebuilds it from the ListenBrainz dumps with the Part 1 cleaning. Results are in `data/processed/graph/`.
