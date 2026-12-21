@@ -1,4 +1,4 @@
-"""Shared Spark session and Kafka source for the Part 2 scripts.
+"""Shared Spark session (Parts 2 and 3) and Kafka source (Part 2).
 
 Settings can be changed with environment variables: SPARK_MASTER,
 SPARK_DRIVER_MEMORY, SPARK_SHUFFLE_PARTITIONS, KAFKA_BOOTSTRAP, KAFKA_MAX_OFFSETS.
@@ -8,17 +8,20 @@ import os
 from pyspark.sql import DataFrame, SparkSession
 
 KAFKA_PKG = "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3"
+GRAPHFRAMES_PKG = "io.graphframes:graphframes-spark3_2.12:0.10.1"
 
 
-def get_spark(app_name: str = "DPA-Part2") -> SparkSession:
-    """Spark session limited to 2 cores, 2 GB driver and few shuffle partitions."""
+def get_spark(app_name: str = "DPA-Part2", graphframes: bool = False) -> SparkSession:
+    """Spark session limited to 2 cores, 2 GB driver and few shuffle partitions.
+    With graphframes=True, the GraphFrames package is loaded as well (Part 3)."""
+    packages = f"{KAFKA_PKG},{GRAPHFRAMES_PKG}" if graphframes else KAFKA_PKG
     return (
         SparkSession.builder
         .appName(app_name)
         .master(os.getenv("SPARK_MASTER", "local[2]"))
         .config("spark.driver.memory", os.getenv("SPARK_DRIVER_MEMORY", "2g"))
         .config("spark.sql.shuffle.partitions", os.getenv("SPARK_SHUFFLE_PARTITIONS", "4"))
-        .config("spark.jars.packages", KAFKA_PKG)
+        .config("spark.jars.packages", packages)
         # all timestamps (event time, Kafka time) are handled in UTC
         .config("spark.sql.session.timeZone", "UTC")
         # keep the UI history small to save driver memory

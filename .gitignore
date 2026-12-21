@@ -38,3 +38,10 @@ data/processed/*
 !data/processed/artist_baseline/
 !data/processed/*/*.parquet
 data/processed/*/.*.crc
+
+# Part 3 reads the Part 2 analysis output (artists.csv, artist_spikes.csv)
+!data/stream/
+data/stream/*
+!data/stream/pipeline/
+data/stream/pipeline/*
+!data/stream/pipeline/analysis/

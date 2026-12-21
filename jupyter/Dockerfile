@@ -1,4 +1,4 @@
-# JupyterLab + PySpark (local mode) + Kafka connector, nothing else.
+# JupyterLab + PySpark (local mode) + Kafka connector + GraphFrames.
 FROM python:3.11-slim-bookworm
 
 RUN apt-get update \
@@ -17,7 +17,7 @@ RUN if [ -f /tmp/wheels/pyspark-3.5.3.tar.gz ]; then \
  && pip install --no-cache-dir --default-timeout=120 --retries 10 -r /tmp/requirements.txt \
  && rm -rf /tmp/wheels
 
-# Download the Spark-Kafka connector at build time, so the notebooks
+# Download the Kafka connector and GraphFrames jars at build time, so the notebooks
 # work even without internet access during the lab.
 COPY warmup.py /tmp/warmup.py
 RUN python /tmp/warmup.py
