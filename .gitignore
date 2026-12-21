@@ -26,8 +26,9 @@ jupyter/wheels/*
 # Python bytecode
 __pycache__/
 
-# Part 2 test logs
-logs/
+# Part 2 and 3 logs (the folder is in the repo so that Docker does not create it as root)
+logs/*
+!logs/.gitkeep
 
 # Part 2: the three Part 1 tables read by the streaming job are kept in the repo
 # (built from the 2026-10-06/07/08 dumps, which MetaBrainz no longer serves)
