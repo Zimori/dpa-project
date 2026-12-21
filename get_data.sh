@@ -3,30 +3,32 @@ set -e # stop if anything breaks
 #   ./get_data.sh           the data used in the reports (default, reproducible)
 #   ./get_data.sh --latest  the current MusicBrainz / ListenBrainz dumps (other numbers than the reports)
 #
-# The data used in the report: ListenBrainz dumps of 6, 7 and 8 October 2026, the MusicBrainz
-# tables, and the Part 1 artist/area tables. MetaBrainz no longer serves these dumps (the
-# current ones give other numbers), so we host our copy as a GitHub release (CC0 data).
+# The data used in the reports: the 12 ListenBrainz dumps of 6-18 October 2026 (Part 1; Parts 2
+# and 3 use the first 3), the MusicBrainz tables, and the Part 1 artist/area tables. MetaBrainz
+# no longer serves these dumps (the current ones give other numbers), so we host our copy as a
+# GitHub release (CC0 data).
 
 if [ "$1" != "--latest" ]; then
 URL="https://github.com/Zimori/dpa-project/releases/download/data_for_oct2026"
-FILES="lb-2702-20261006-000002.tar.gz lb-2704-20261007-000002.tar.gz lb-2706-20261008-000002.tar.gz mbdump.tar.bz2 processed-part1.tar.gz"
+FILES="lb-2702-20261006-000002.tar.gz lb-2704-20261007-000002.tar.gz lb-2706-20261008-000002.tar.gz lb-part1-9-other-dumps.tar mbdump.tar.bz2 processed-part1.tar.gz"
 
 mkdir -p data/raw/mb data/processed
 cd data
 
-for f in ${FILES} SHA256SUMS; do
+for f in ${FILES}; do
     echo "fetching ${f}..."
     curl -fL "${URL}/${f}" -o "${f}"
 done
-sha256sum -c SHA256SUMS
+sha256sum -c ../SHA256SUMS
 
 tar -xzf lb-2702-20261006-000002.tar.gz -C raw/mb
 tar -xzf lb-2704-20261007-000002.tar.gz -C raw/mb
 tar -xzf lb-2706-20261008-000002.tar.gz -C raw/mb
+tar -xf lb-part1-9-other-dumps.tar -C raw/mb
 tar -xjf mbdump.tar.bz2 -C raw/mb
 tar -xzf processed-part1.tar.gz
 
-rm -f ${FILES} SHA256SUMS
+rm -f ${FILES}
 echo "Data acquired successfully."
 exit 0
 fi

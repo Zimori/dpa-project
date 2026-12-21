@@ -5,3 +5,4 @@ numpy<2
 pyarrow>=14,<18
 confluent-kafka==2.6.0
 graphframes-py==0.10.1
+matplotlib==3.9.4

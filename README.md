@@ -43,7 +43,7 @@ sudo apt update && sudo apt install -y curl lbzip2 tar
    ./get_data.sh
 ```
 
-This downloads the data used in the reports (about 800 MB) from the [`data_for_oct2026` release](https://github.com/Zimori/dpa-project/releases/tag/data_for_oct2026). MetaBrainz no longer serves these dumps.
+This downloads the data used in the reports (about 2.2 GB) from the [`data_for_oct2026` release](https://github.com/Zimori/dpa-project/releases/tag/data_for_oct2026). MetaBrainz no longer serves these dumps.
 
 To test the pipeline with up-to-date data, run `./get_data.sh --latest` in a fresh clone: it downloads the current MusicBrainz full export (about 7.2 GB, can take over an hour) and the current ListenBrainz dumps, as MetaBrainz serves them that day. The numbers will differ from the reports.
 
@@ -57,7 +57,7 @@ The Jupyter web interface is then available at http://localhost:8889.
 
 4. **Run the pipeline.** In Jupyter, open `src/part1.ipynb` and run all cells in order. The notebook does the ingestion, the data cleaning and the Spark SQL analysis. Parquet tables are in `work/data/processed/`.
 
-The notebook reads only the 12 ListenBrainz dumps of 6–18 October 2026 (39,431,528 listens) used in the Part 1 report. MetaBrainz no longer hosts them, so with newer dumps from `get_data.sh` the notebook stops at the dump check.
+The notebook reads only the 12 ListenBrainz dumps of 6–18 October 2026 (39,431,528 listens) used in the Part 1 report, and stops at the dump check with the newer dumps of `--latest`. Spark uses up to 6 GB of memory here: give Docker at least 8 GB.
 
 ---
 
@@ -180,4 +180,4 @@ docker compose exec jupyter python work/src/scripts/part3_build_graph.py --min-w
 | 5. Sensitivity | `part3_sensitivity.py` | weak edge threshold 1 / 2 / 3, edge types |
 | 6. Link with Parts 1 and 2 | `part3_link.py` | user diversity (Part 1), stream lifts and spikes (Part 2) |
 
-If `data/processed/listens_clean` is missing, step 1 rebuilds it from the ListenBrainz dumps with the Part 1 cleaning. Results are in `data/processed/graph/`.
+Step 1 reads the listens of the 6-8 October dumps (the history used in Part 2) with the Part 1 cleaning, and writes them to `data/processed/listens_clean_part3`. Results are in `data/processed/graph/`.

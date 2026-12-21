@@ -57,7 +57,7 @@ services:
     ports:
       - "127.0.0.1:8889:8888"  # JupyterLab  -> http://localhost:8889 (8889 avoids a clash with a native install)
       - "127.0.0.1:4040:4040"  # Spark UI    -> http://localhost:4040 (while a session runs)
-    mem_limit: 3500m           # Spark driver 2g + Python/Jupyter overhead
+    mem_limit: 7g              # Part 1 uses a 6g Spark driver, Parts 2 and 3 use 2g
     volumes:
       - .:/workspace/work
     depends_on:
