@@ -11,7 +11,7 @@ Part 1  diversity of a user = number of distinct artist countries he listens to.
         because heavy users listen to more of everything.
 Part 2  lift of the followed artists in the stream windows (artists.csv) and the
         spikes (artist_spikes.csv): are the artists that rise in the stream bridges?
-Input: data/processed/{listens_clean,artist_country}, data/processed/graph/{artist_scores,
+Input: data/processed/{listens_clean_part3,artist_country}, data/processed/graph/{artist_scores,
        vertices_repaired}, data/stream/pipeline/analysis/{artists,artist_spikes}.csv
 Output: data/processed/graph/link/*.csv
 """
@@ -22,6 +22,7 @@ import pandas as pd
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 
+from part3_build_graph import LISTENS
 from spark_session import get_spark
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,7 +58,7 @@ def main():
                                   F.round(F.avg("listeners"), 1).alias("mean_listeners")).orderBy("bridge_class").show()
 
     # ---------------- Part 1: user diversity ----------------
-    listens = spark.read.parquet(str(PROCESSED / "listens_clean"))
+    listens = spark.read.parquet(str(LISTENS))
     ua = (listens.select("user_id", F.explode(F.array_distinct(
         F.transform("artist_credit_mbids", lambda x: F.lower(F.trim(x))))).alias("mbid")).distinct())
     country = spark.read.parquet(str(PROCESSED / "artist_country")).select(F.col("artist_mbid").alias("mbid"), "country")

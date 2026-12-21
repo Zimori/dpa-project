@@ -25,6 +25,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import (ArrayType, IntegerType, LongType, StringType,
                                StructField, StructType, TimestampType)
 
+from part2_baseline import PART1_DUMPS
 from spark_session import get_spark
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +33,7 @@ RAW = ROOT / "data" / "raw" / "mb"
 MBDUMP = RAW / "mbdump"
 PROCESSED = ROOT / "data" / "processed"
 OUT = PROCESSED / "graph"
+LISTENS = PROCESSED / "listens_clean_part3"    # not listens_clean: Part 1 writes its 12 dumps there
 
 # MusicBrainz artist-artist relations that are musical links between two artists
 # (family, teacher, tribute, rename... are not used as edges)
@@ -77,14 +79,16 @@ def read_tsv(spark, name, schema):
 
 
 def load_listens_clean(spark):
-    """Part 1 table listens_clean. If it is not there, it is rebuilt from the
-    ListenBrainz dumps in data/raw/mb with the Part 1 cleaning."""
-    path = PROCESSED / "listens_clean"
+    """Listens of the 6-8 Oct dumps (same period as the Part 2 history), with the Part 1
+    cleaning. After get_data.sh --latest, all the dumps of data/raw/mb are used."""
+    path = LISTENS
     if not glob.glob(str(path / "*.parquet")):
-        dumps = sorted(glob.glob(str(RAW / "listenbrainz-spark-dump-*")))
+        dumps = [str(RAW / d) for d in PART1_DUMPS if (RAW / d).is_dir()]
+        if len(dumps) < len(PART1_DUMPS):
+            dumps = sorted(glob.glob(str(RAW / "listenbrainz-spark-dump-*")))
         if not dumps:
-            raise SystemExit("No listens_clean and no ListenBrainz dump - run ./get_data.sh first.")
-        print(f"listens_clean not found: rebuilt from {len(dumps)} dumps with the Part 1 cleaning")
+            raise SystemExit("No ListenBrainz dump in data/raw/mb - run ./get_data.sh first.")
+        print(f"listens read from {len(dumps)} dumps with the Part 1 cleaning")
         (spark.read.schema(LB_SCHEMA).parquet(*[d + "/*.parquet" for d in dumps])
          .filter(F.col("artist_credit_mbids").isNotNull() & (F.size("artist_credit_mbids") > 0))
          .select("listened_at", "user_id", "artist_credit_id", "artist_name",
